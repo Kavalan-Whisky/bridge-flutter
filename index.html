@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>懸索橋氣動彈性顫振模擬 | Bridge Flutter</title>
+<style>
+:root{--bg:#0e1622;--card:#16233a;--ink:#e8eef7;--mut:#9db2cc;--acc:#ffb347;--acc2:#4fc3f7;--bad:#ff6b6b;--good:#69db7c;--line:#2a3d5c}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;background:var(--bg);color:var(--ink);line-height:1.55}
+header{padding:20px 16px 4px;max-width:1100px;margin:auto}h1{font-size:1.5rem;margin:.2em 0}.sub{color:var(--mut);margin:.2em 0 1em}
+main{max-width:1100px;margin:auto;padding:8px 16px 24px;display:grid;gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px}
+.card h2{font-size:1.05rem;margin:.1em 0 .6em}
+canvas{width:100%;height:auto;display:block;background:#0a1220;border-radius:10px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+button{background:#22365a;color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:8px 14px;font-size:.95rem;cursor:pointer}
+button.on{background:var(--acc);color:#1a1206;font-weight:700;border-color:var(--acc)}
+.grid{display:grid;grid-template-columns:1fr;gap:6px 22px}
+@media(min-width:700px){.grid{grid-template-columns:1fr 1fr}}
+.ctl{display:grid;grid-template-columns:9.5em 1fr 5.2em;align-items:center;gap:8px;font-size:.92rem}
+.ctl output{text-align:right;font-variant-numeric:tabular-nums;color:var(--acc2)}
+input[type=range]{width:100%;accent-color:var(--acc)}
+.stats{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+@media(min-width:700px){.stats{grid-template-columns:repeat(4,1fr)}}
+.stat{background:#0a1220;border:1px solid var(--line);border-radius:10px;padding:10px}
+.stat .k{color:var(--mut);font-size:.8rem}.stat .v{font-size:1.25rem;font-weight:700;font-variant-numeric:tabular-nums}
+#verdict{font-size:1.05rem;font-weight:700;padding:10px 12px;border-radius:10px;background:#0a1220;border:1px solid var(--line)}
+#verdict.bad{color:var(--bad);border-color:var(--bad)}#verdict.good{color:var(--good);border-color:var(--good)}
+.note{color:var(--mut);font-size:.88rem}code{color:var(--acc2)}
+footer{max-width:1100px;margin:auto;padding:0 16px 28px;color:var(--mut);font-size:.85rem}
+.legend span{margin-right:14px;font-size:.88rem}.sw{display:inline-block;width:14px;height:4px;vertical-align:middle;margin-right:5px;border-radius:2px}
+</style>
+</head>
+<body>
+<header>
+<h1>🌉 懸索橋氣動彈性顫振模擬</h1>
+<p class="sub">橋面節段二自由度（垂直 heave + 扭轉 pitch）耦合氣動彈性模型：風速超過臨界顫振風速後，氣動力每週期輸入的能量超過結構阻尼耗散，振幅指數成長。</p>
+</header>
+<main>
+<section class="card">
+<h2>預設情境</h2>
+<div class="row" id="presets">
+<button data-preset="tacoma" class="on">1940 Tacoma Narrows（鈍體板梁）</button>
+<button data-preset="box">一般箱型梁</button>
+<button data-preset="modern">現代流線型加勁梁</button>
+</div>
+<p class="note" id="presetNote"></p>
+</section>
+
+<section class="card">
+<h2>橋面節段動畫（位移已放大顯示）</h2>
+<canvas id="deck" width="900" height="340"></canvas>
+<div class="row" style="margin-top:10px">
+<button id="btnPlay">⏸ 暫停</button>
+<button id="btnKick">💨 施加初始擾動（扭轉 2°）</button>
+<button id="btnReset">↺ 重置</button>
+<label class="note">播放速度 <input type="range" id="rngSpeed" min="0.25" max="8" step="0.25" value="2" style="width:110px;vertical-align:middle"> <span id="speedVal">2×</span></label>
+</div>
+</section>
+
+<section class="card">
+<h2>參數</h2>
+<div class="grid" id="controls"></div>
+<p class="note">剛度以固有頻率表示（<code>k = m(2πf)²</code>、<code>k<sub>α</sub> = I(2πf<sub>α</sub>)²</code>）。扭轉氣動阻尼係數 c<sub>ṁ</sub> &gt; 0 代表鈍體斷面的負氣動阻尼（扭轉顫振主因，如 Tacoma 的板梁斷面）；流線型斷面為負值（正阻尼）。</p>
+</section>
+
+<section class="card">
+<div id="verdict"></div>
+<div class="stats" style="margin-top:12px">
+<div class="stat"><div class="k">臨界顫振風速 U<sub>cr</sub></div><div class="v" id="stUcr">–</div></div>
+<div class="stat"><div class="k">目前風速 / U<sub>cr</sub></div><div class="v" id="stRatio">–</div></div>
+<div class="stat"><div class="k">主導模態成長率 σ (1/s)</div><div class="v" id="stSigma">–</div></div>
+<div class="stat"><div class="k">振幅倍增 / 減半時間</div><div class="v" id="stDouble">–</div></div>
+<div class="stat"><div class="k">顫振頻率 (Hz)</div><div class="v" id="stFreq">–</div></div>
+<div class="stat"><div class="k">折減風速 V<sub>r</sub>=U/(f<sub>α</sub>B)</div><div class="v" id="stVr">–</div></div>
+<div class="stat"><div class="k">目前垂直位移 h</div><div class="v" id="stH">–</div></div>
+<div class="stat"><div class="k">目前扭轉角 α</div><div class="v" id="stA">–</div></div>
+</div>
+<p class="note">σ 為系統特徵值實部最大值：σ &lt; 0 擾動衰減、σ &gt; 0 振幅以 e<sup>σt</sup> 成長。臨界風速以特徵值實部穿越 0 的位置二分搜尋求得。</p>
+</section>
+
+<section class="card">
+<h2>時間歷程</h2>
+<div class="legend"><span><i class="sw" style="background:#4fc3f7"></i>垂直位移 h (m)</span><span><i class="sw" style="background:#ffb347"></i>扭轉角 α (°)</span></div>
+<canvas id="chart" width="900" height="300"></canvas>
+</section>
+
+<section class="card">
+<h2>模型說明與簡化（誠實標示）</h2>
+<p class="note">每單位橋長的節段模型：<code>m·ḧ + 2ζ<sub>h</sub>ω<sub>h</sub>m·ḣ + mω<sub>h</sub>²h = L</code>、<code>I·α̈ + 2ζ<sub>α</sub>ω<sub>α</sub>I·α̇ + Iω<sub>α</sub>²α = M</code>。
+氣動力採準定常（quasi-steady）近似：有效攻角 <code>α<sub>eff</sub> = α − ḣ/U</code>，升力 <code>L = ½ρU²B·C<sub>Lα</sub>α<sub>eff</sub> − ⅛ρUB²C<sub>Lα</sub>α̇</code>，
+力矩 <code>M = ½ρU²B²·C<sub>Mα</sub>α<sub>eff</sub> + ½ρUB³c<sub>ṁ</sub>α̇</code>，ρ = 1.225 kg/m³。以 RK4 積分，特徵值由 4×4 狀態矩陣特徵多項式（Faddeev–LeVerrier）+ Durand–Kerner 求根。</p>
+<p class="note">簡化：①未使用風洞量測的 Scanlan 顫振導數 H<sub>i</sub>*、A<sub>i</sub>*（真實設計必須做節段模型風洞試驗）；②線性模型，振幅成長無上限，|α| 超過約 30° 後已超出適用範圍（Tacoma 倒塌前扭轉振幅達 ±35°，屬大振幅非線性）；③單一節段、單一模態對，未含全橋多模態、紊流抖振（buffeting）、渦激振動與拉索耦合；④Tacoma 預設參數為量級校準（使其臨界風速接近 1940 年倒塌時約 19 m/s 的風速），非歷史斷面的精確重建。</p>
+</section>
+</main>
+<footer>免責聲明：本頁為教育用簡化模擬，參數為示意量級，不得用於真實橋梁設計、安全評估或風洞試驗替代。真實顫振檢核須依規範並以風洞試驗之顫振導數為準。</footer>
+
+<script>
+"use strict";
+const RHO=1.225, DEG=Math.PI/180;
+const PRESETS={
+ tacoma:{label:"1940 Tacoma Narrows",note:"寬 11.9 m、深 2.4 m 實腹板梁（鈍體斷面），扭轉剛度低、負氣動阻尼大。1940 年在約 19 m/s（42 mph）風速下扭轉振幅成長至 ±35° 後倒塌。本預設校準至相近臨界風速，僅供量級示意；初始風速設 23 m/s（略高於臨界）以便看見振幅成長。",
+  p:{B:11.9,m:9000,I:106000,fh:0.13,fa:0.20,zh:0.005,za:0.005,CL:2.0,CM:0.6,cmd:0.03},U:23},
+ box:{label:"一般箱型梁",note:"中等寬度鋼箱梁，扭轉頻率較高、氣動阻尼為正，臨界風速明顯高於鈍體斷面。",
+  p:{B:25,m:15000,I:780000,fh:0.18,fa:0.40,zh:0.008,za:0.008,CL:4.0,CM:0.9,cmd:-0.02},U:25},
+ modern:{label:"現代流線型加勁梁",note:"寬 31 m 流線型箱梁（如明石海峽大橋量級）：高扭轉頻率、負 c_ṁ（正氣動阻尼），顫振臨界風速大幅提高。",
+  p:{B:31,m:22000,I:1760000,fh:0.10,fa:0.35,zh:0.005,za:0.005,CL:5.5,CM:1.1,cmd:-0.08},U:30}
+};
+function defaultParams(){return Object.assign({},PRESETS.tacoma.p);}
+
+/* --- matrices: M q'' + (Cs+Ca) q' + (Ks-Ka) q = 0, q=[h,alpha] --- */
+function systemMatrices(p,U){
+ const wh=2*Math.PI*p.fh, wa=2*Math.PI*p.fa;
+ const Cs=[[2*p.zh*wh*p.m,0],[0,2*p.za*wa*p.I]];
+ const Ks=[[p.m*wh*wh,0],[0,p.I*wa*wa]];
+ const Ca=[[0.5*RHO*U*p.B*p.CL, 0.125*RHO*U*p.B*p.B*p.CL],
+           [0.5*RHO*U*p.B*p.B*p.CM, -0.5*RHO*U*Math.pow(p.B,3)*p.cmd]];
+ const Ka=[[0,0.5*RHO*U*U*p.B*p.CL],[0,0.5*RHO*U*U*p.B*p.B*p.CM]];
+ const C=[[Cs[0][0]+Ca[0][0],Ca[0][1]],[Ca[1][0],Cs[1][1]+Ca[1][1]]];
+ const K=[[Ks[0][0],-Ka[0][1]],[0,Ks[1][1]-Ka[1][1]]];
+ return {Cs,Ks,Ca,Ka,C,K,wh,wa};
+}
+function stateMatrix(p,U){
+ const {C,K}=systemMatrices(p,U);
+ return [[0,0,1,0],[0,0,0,1],
+  [-K[0][0]/p.m,-K[0][1]/p.m,-C[0][0]/p.m,-C[0][1]/p.m],
+  [-K[1][0]/p.I,-K[1][1]/p.I,-C[1][0]/p.I,-C[1][1]/p.I]];
+}
+function deriv(p,U,s){ /* s=[h,alpha,hd,ad] */
+ const A=stateMatrix(p,U);
+ return [s[2],s[3],
+  A[2][0]*s[0]+A[2][1]*s[1]+A[2][2]*s[2]+A[2][3]*s[3],
+  A[3][0]*s[0]+A[3][1]*s[1]+A[3][2]*s[2]+A[3][3]*s[3]];
+}
+function rk4Step(p,U,s,dt){
+ const k1=deriv(p,U,s);
+ const s2=s.map((x,i)=>x+0.5*dt*k1[i]), k2=deriv(p,U,s2);
+ const s3=s.map((x,i)=>x+0.5*dt*k2[i]), k3=deriv(p,U,s3);
+ const s4=s.map((x,i)=>x+dt*k3[i]),     k4=deriv(p,U,s4);
+ return s.map((x,i)=>x+dt/6*(k1[i]+2*k2[i]+2*k3[i]+k4[i]));
+}
+function simulate(p,U,seconds,dt,init){
+ dt=dt||0.02; let s=(init||[0,2*DEG,0,0]).slice();
+ const series=[{t:0,h:s[0],a:s[1]}]; let maxH=Math.abs(s[0]),maxA=Math.abs(s[1]),diverged=false;
+ const n=Math.round(seconds/dt);
+ for(let i=1;i<=n;i++){
+  s=rk4Step(p,U,s,dt);
+  if(!isFinite(s[0])||Math.abs(s[1])>Math.PI){diverged=true;s=s.map(x=>Math.max(-10,Math.min(10,x))); }
+  maxH=Math.max(maxH,Math.abs(s[0])); maxA=Math.max(maxA,Math.abs(s[1]));
+  if(i%5===0||i===n) series.push({t:i*dt,h:s[0],a:s[1]});
+  if(diverged) break;
+ }
+ return {series,final:s,maxH,maxA,diverged};
+}
+
+/* --- eigenvalues: char poly (Faddeev-LeVerrier) + Durand-Kerner --- */
+function charPoly(A){
+ const n=A.length; let M=A.map(r=>r.slice()); const c=[1];
+ const trace=X=>X.reduce((s,r,i)=>s+r[i],0);
+ const mul=(X,Y)=>X.map(r=>Y[0].map((_,j)=>r.reduce((s,v,k)=>s+v*Y[k][j],0)));
+ c.push(-trace(M));
+ for(let k=2;k<=n;k++){
+  const Mk=M.map((r,i)=>r.map((v,j)=>v+(i===j?c[k-1]:0)));
+  M=mul(A,Mk); c.push(-trace(M)/k);
+ }
+ return c; /* lambda^n + c1 lambda^(n-1)+... */
+}
+function polyRoots(c){
+ const n=c.length-1; let roots=[];
+ for(let i=0;i<n;i++){const th=2*Math.PI*i/n+0.4;roots.push({re:Math.cos(th)*1.3,im:Math.sin(th)*1.3});}
+ const evalP=z=>{let r={re:1,im:0};for(let i=1;i<=n;i++){const nr=r.re*z.re-r.im*z.im+c[i],ni=r.re*z.im+r.im*z.re;r={re:nr,im:ni};}return r;};
+ for(let iter=0;iter<300;iter++){
+  let maxd=0;
+  for(let i=0;i<n;i++){
+   let den={re:1,im:0};
+   for(let j=0;j<n;j++){if(j===i)continue;const dr=roots[i].re-roots[j].re,di=roots[i].im-roots[j].im;
+    const nr=den.re*dr-den.im*di,ni=den.re*di+den.im*dr;den={re:nr,im:ni};}
+   const f=evalP(roots[i]), d2=den.re*den.re+den.im*den.im||1e-300;
+   const qr=(f.re*den.re+f.im*den.im)/d2, qi=(f.im*den.re-f.re*den.im)/d2;
+   roots[i]={re:roots[i].re-qr,im:roots[i].im-qi};
+   maxd=Math.max(maxd,Math.abs(qr),Math.abs(qi));
+  }
+  if(maxd<1e-13)break;
+ }
+ return roots;
+}
+function eigenvalues(p,U){return polyRoots(charPoly(stateMatrix(p,U)));}
+function dominantMode(p,U){
+ const ev=eigenvalues(p,U);
+ let best=ev[0]; for(const e of ev) if(e.re>best.re) best=e;
+ return {sigma:best.re,freq:Math.abs(best.im)/(2*Math.PI),lambda:best,all:ev};
+}
+function maxGrowth(p,U){return dominantMode(p,U).sigma;}
+function criticalSpeed(p,uMax){
+ uMax=uMax||120;
+ let prevU=0,prevG=maxGrowth(p,0);
+ if(prevG>=0) return 0;
+ for(let U=1;U<=uMax;U+=1){
+  const g=maxGrowth(p,U);
+  if(g>=0){
+   let lo=prevU,hi=U;
+   for(let i=0;i<48;i++){const mid=(lo+hi)/2;(maxGrowth(p,mid)<0)?lo=mid:hi=mid;}
+   return (lo+hi)/2;
+  }
+  prevU=U;prevG=g;
+ }
+ return null;
+}
+function reducedVelocity(p,U){return U/(p.fa*p.B);}
+function doublingTime(sigma){return sigma===0?Infinity:Math.LN2/Math.abs(sigma);}
+
+/* ---------------- UI ---------------- */
+const $=id=>document.getElementById(id);
+const CTLS=[
+ ["U","風速 U (m/s)",0,80,0.5,v=>v.toFixed(1)],
+ ["B","橋面寬 B (m)",8,40,0.1,v=>v.toFixed(1)],
+ ["m","質量 m (kg/m)",3000,40000,500,v=>v.toFixed(0)],
+ ["I","質量慣性矩 I (kg·m²/m)",20000,3000000,10000,v=>(v/1000).toFixed(0)+"k"],
+ ["fh","垂直頻率 f_h (Hz)",0.05,0.6,0.01,v=>v.toFixed(2)],
+ ["fa","扭轉頻率 f_α (Hz)",0.08,0.8,0.01,v=>v.toFixed(2)],
+ ["zh","垂直阻尼比 ζ_h",0.001,0.05,0.001,v=>(v*100).toFixed(1)+"%"],
+ ["za","扭轉阻尼比 ζ_α",0.001,0.05,0.001,v=>(v*100).toFixed(1)+"%"],
+ ["CL","升力斜率 C_Lα (/rad)",0,7,0.1,v=>v.toFixed(1)],
+ ["CM","力矩斜率 C_Mα (/rad)",0,2,0.05,v=>v.toFixed(2)],
+ ["cmd","扭轉氣動阻尼係數 c_ṁ",-0.2,0.15,0.01,v=>v.toFixed(2)]
+];
+const live={p:defaultParams(),U:PRESETS.tacoma.U,s:[0,2*DEG,0,0],t:0,playing:true,speed:2,
+            history:[],ucr:null,mode:null,preset:"tacoma"};
+const ctlEls={};
+(function buildControls(){
+ const box=$("controls");
+ CTLS.forEach(([key,label,min,max,step,fmt])=>{
+  const div=document.createElement("div");div.className="ctl";
+  div.innerHTML="<label>"+label+"</label>";
+  const inp=document.createElement("input");inp.type="range";inp.id="rng_"+key;
+  inp.min=min;inp.max=max;inp.step=step;
+  const out=document.createElement("output");out.id="out_"+key;
+  div.appendChild(inp);div.appendChild(out);box.appendChild(div);
+  ctlEls[key]={inp,out,fmt};
+  inp.addEventListener("input",()=>{
+   const v=parseFloat(inp.value);
+   if(key==="U")live.U=v; else live.p[key]=v;
+   out.textContent=fmt(v); refreshAnalysis();
+  });
+ });
+})();
+function syncControls(){
+ CTLS.forEach(([key])=>{
+  const v=key==="U"?live.U:live.p[key];
+  ctlEls[key].inp.value=v; ctlEls[key].out.textContent=ctlEls[key].fmt(v);
+ });
+}
+function refreshAnalysis(){
+ live.ucr=criticalSpeed(live.p);
+ live.mode=dominantMode(live.p,live.U);
+ const ucr=live.ucr, sig=live.mode.sigma;
+ $("stUcr").textContent=ucr===null?"> 120 m/s":ucr.toFixed(1)+" m/s";
+ $("stRatio").textContent=ucr? (live.U/ucr).toFixed(2):"–";
+ $("stSigma").textContent=(sig>=0?"+":"")+sig.toFixed(4);
+ $("stDouble").textContent=(sig>=0?"倍增 ":"減半 ")+doublingTime(sig).toFixed(1)+" s";
+ $("stFreq").textContent=live.mode.freq.toFixed(3);
+ $("stVr").textContent=reducedVelocity(live.p,live.U).toFixed(2);
+ const v=$("verdict");
+ if(sig>0){v.className="bad";v.textContent="⚠️ 顫振區：σ > 0，振幅指數成長（線性模型；實際結構將進入大振幅非線性並可能破壞）";}
+ else{v.className="good";v.textContent="✅ 穩定區：σ < 0，擾動將衰減"+(ucr?"；距臨界風速還有 "+(ucr-live.U).toFixed(1)+" m/s 餘裕":"");}
+}
+function setPreset(name){
+ const pr=PRESETS[name]; if(!pr)return;
+ live.preset=name; live.p=Object.assign({},pr.p); live.U=pr.U;
+ $("presetNote").textContent=pr.note;
+ document.querySelectorAll("#presets button").forEach(b=>b.classList.toggle("on",b.dataset.preset===name));
+ resetSim(); syncControls(); refreshAnalysis();
+}
+function resetSim(){live.s=[0,2*DEG,0,0];live.t=0;live.history=[{t:0,h:0,a:2*DEG}];}
+document.querySelectorAll("#presets button").forEach(b=>b.addEventListener("click",()=>setPreset(b.dataset.preset)));
+$("btnPlay").addEventListener("click",e=>{live.playing=!live.playing;e.target.textContent=live.playing?"⏸ 暫停":"▶ 播放";});
+$("btnKick").addEventListener("click",()=>{live.s[1]+=2*DEG;});
+$("btnReset").addEventListener("click",resetSim);
+$("rngSpeed").addEventListener("input",e=>{live.speed=parseFloat(e.target.value);$("speedVal").textContent=live.speed+"×";});
+
+function ctxOf(id){const c=$(id);return c&&c.getContext?c.getContext("2d"):null;}
+function drawDeck(){
+ const ctx=ctxOf("deck"); if(!ctx)return;
+ const W=900,H=340,cx=W/2,cy=H/2+20;
+ ctx.clearRect(0,0,W,H);
+ /* wind arrows */
+ ctx.strokeStyle="rgba(79,195,247,.55)";ctx.lineWidth=2;
+ const nAr=Math.round(live.U/6);
+ for(let i=0;i<nAr;i++){
+  const y=40+i*((H-80)/Math.max(1,nAr-1||1));
+  const x=((live.t*(40+live.U*9)+i*173)%(W+120))-60;
+  ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+46,y);ctx.lineTo(x+36,y-5);ctx.moveTo(x+46,y);ctx.lineTo(x+36,y+5);ctx.stroke();
+ }
+ const hPx=Math.max(-110,Math.min(110,live.s[0]*22));
+ const ang=Math.max(-0.65,Math.min(0.65,live.s[1]));
+ const bw=Math.min(620,240+live.p.B*11), bh=26;
+ /* hangers */
+ ctx.strokeStyle="#5b7aa6";ctx.lineWidth=2;
+ [-0.42,-0.2,0,0.2,0.42].forEach(f=>{
+  const x=cx+f*bw, y=cy-hPx-Math.sin(ang)*f*bw;
+  ctx.beginPath();ctx.moveTo(x,18);ctx.lineTo(x,y);ctx.stroke();
+ });
+ ctx.strokeStyle="#8fb4dd";ctx.lineWidth=4;
+ ctx.beginPath();ctx.moveTo(30,60);ctx.quadraticCurveTo(cx,150,W-30,60);ctx.stroke();
+ /* deck section */
+ ctx.save();ctx.translate(cx,cy-hPx);ctx.rotate(-ang);
+ ctx.fillStyle="#ffb347";ctx.fillRect(-bw/2,-bh/2,bw,bh);
+ ctx.fillStyle="#22365a";ctx.fillRect(-bw/2,-bh/2,bw,6);
+ ctx.fillStyle="#e8eef7";ctx.font="15px system-ui";ctx.textAlign="center";
+ ctx.fillText("橋面節段 B = "+live.p.B.toFixed(1)+" m（迎風側 ←）",0,bh/2+24);
+ ctx.restore();
+ ctx.fillStyle="#9db2cc";ctx.font="15px system-ui";ctx.textAlign="left";
+ ctx.fillText("U = "+live.U.toFixed(1)+" m/s   h = "+live.s[0].toFixed(2)+" m   α = "+(live.s[1]/DEG).toFixed(2)+"°   t = "+live.t.toFixed(1)+" s",16,24);
+ if(Math.abs(live.s[1])>30*DEG){ctx.fillStyle="#ff6b6b";ctx.font="bold 17px system-ui";
+  ctx.fillText("⚠️ |α| > 30°：已超出線性模型適用範圍",16,H-16);}
+}
+function drawChart(){
+ const ctx=ctxOf("chart"); if(!ctx)return;
+ const W=900,H=300,pad=44;ctx.clearRect(0,0,W,H);
+ const hist=live.history; if(hist.length<2)return;
+ const t1=hist[hist.length-1].t,t0=Math.max(0,t1-90);
+ let mx=0.5; hist.forEach(d=>{if(d.t>=t0)mx=Math.max(mx,Math.abs(d.h),Math.abs(d.a/DEG)/4);});
+ ctx.strokeStyle="#2a3d5c";ctx.lineWidth=1;
+ ctx.beginPath();ctx.moveTo(pad,H/2);ctx.lineTo(W-10,H/2);ctx.stroke();
+ ctx.fillStyle="#9db2cc";ctx.font="13px system-ui";
+ ctx.fillText("+"+mx.toFixed(1),4,H/2-mx/(mx*1.15)*(H/2-16)+4);
+ ctx.fillText("最近 90 s",W-80,H-8);
+ const line=(get,color)=>{ctx.strokeStyle=color;ctx.lineWidth=2;ctx.beginPath();let started=false;
+  hist.forEach(d=>{if(d.t<t0)return;const x=pad+(d.t-t0)/Math.max(1,t1-t0)*(W-pad-14);
+   const y=H/2-Math.max(-1.15,Math.min(1.15,get(d)/mx))*(H/2-16);
+   started?ctx.lineTo(x,y):ctx.moveTo(x,y);started=true;});ctx.stroke();};
+ line(d=>d.h,"#4fc3f7"); line(d=>d.a/DEG/4,"#ffb347");
+}
+let lastTs=null;
+function frame(ts){
+ if(lastTs===null)lastTs=ts;
+ let dtReal=Math.min(0.05,(ts-lastTs)/1000); lastTs=ts;
+ if(live.playing){
+  let remain=dtReal*live.speed;
+  while(remain>1e-9){const dt=Math.min(0.02,remain);
+   live.s=rk4Step(live.p,live.U,live.s,dt); live.t+=dt; remain-=dt;
+   live.s=live.s.map(x=>Math.max(-8,Math.min(8,x)));
+  }
+  live.history.push({t:live.t,h:live.s[0],a:live.s[1]});
+  if(live.history.length>6000)live.history.splice(0,1000);
+ }
+ $("stH").textContent=live.s[0].toFixed(2)+" m";
+ $("stA").textContent=(live.s[1]/DEG).toFixed(2)+"°";
+ drawDeck(); drawChart();
+ if(typeof requestAnimationFrame==="function")requestAnimationFrame(frame);
+}
+setPreset("tacoma");
+if(typeof requestAnimationFrame==="function")requestAnimationFrame(frame);
+
+window.__app={RHO,PRESETS,defaultParams,systemMatrices,stateMatrix,deriv,rk4Step,simulate,
+ charPoly,polyRoots,eigenvalues,dominantMode,maxGrowth,criticalSpeed,reducedVelocity,
+ doublingTime,setPreset,live};
+</script>
+</body>
+</html>
